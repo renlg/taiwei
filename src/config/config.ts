@@ -354,7 +354,14 @@ function normalizeProviders(value: unknown, legacy: Pick<TaiweiConfig, 'baseUrl'
     if (typeof candidate.id !== 'string' || !/^[a-z0-9-]{1,64}$/.test(candidate.id)
       || typeof candidate.name !== 'string' || typeof candidate.baseUrl !== 'string'
       || !['openai-compatible', 'anthropic', 'responses'].includes(candidate.type ?? '')) return [];
-    return [{ ...candidate, apiKey: candidate.apiKey ?? '' } as ProviderConfig];
+    const extraRequestFields = candidate.extraRequestFields;
+    const promptCaching = candidate.promptCaching;
+    return [{
+      ...candidate,
+      apiKey: candidate.apiKey ?? '',
+      ...(!extraRequestFields || typeof extraRequestFields !== 'object' || Array.isArray(extraRequestFields) ? { extraRequestFields: undefined } : {}),
+      ...(typeof promptCaching === 'boolean' ? {} : { promptCaching: undefined }),
+    } as ProviderConfig];
   }) : [];
   if (configured.length) return configured.map((provider) => provider.id === 'default' ? {
     ...provider,

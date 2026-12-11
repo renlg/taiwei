@@ -271,6 +271,7 @@ export async function runAgentTurn(
     }
     const availableTools = registry.list({ profile: options.agentProfile })
       .filter((tool) => options.role !== 'guest' || !GUEST_HIDDEN_TOOLS.has(tool.name))
+      .sort((left, right) => left.name.localeCompare(right.name))
       .map(({ name, description, parameters }) => toOpenAITool({ name, description, parameters }));
     const tools = limitToolsTokens(filterToolsForModel(availableTools, resolved.model), config.budget.toolsMax, config.tokenEstimateCharsPerToken);
     const contextWindow = resolved.model.capabilities.contextWindow || resolveContextWindow(config, model);
@@ -311,6 +312,7 @@ export async function runAgentTurn(
         signal: options.signal, timeoutMs: config.requestTimeoutMs,
         fallbackModel: config.fallbackModel,
         retry: config.retry,
+        promptCaching: resolved.provider.promptCaching,
         onAttempt: (attempt) => {
           const event = { type: attempt.outcome === 'fallback' ? 'model.fallback' : 'model.attempt', runId, sessionId, agentId: options.agentProfile?.id, model: attempt.model, retryAttempt: attempt.attempt, outcome: attempt.outcome, ...(attempt.delayMs === undefined ? {} : { backoffMs: attempt.delayMs }) } as const;
           emitEvent(event); void appendAudit(event).catch(() => {});
@@ -385,7 +387,14 @@ export async function runAgentTurn(
     const completionTokens = result.usage?.completionTokens ?? estimateTokens(result.content, config.tokenEstimateCharsPerToken);
     options.onEvent?.({
       type: 'usage',
-      usage: { promptTokens: reportedPromptTokens, completionTokens, totalTokens: reportedPromptTokens + completionTokens, contextWindow },
+      usage: {
+        promptTokens: reportedPromptTokens, completionTokens, totalTokens: reportedPromptTokens + completionTokens, contextWindow,
+        ...(compressedThisRequest || !result.usage ? {} : {
+          ...(result.usage.cachedPromptTokens === undefined ? {} : { cachedPromptTokens: result.usage.cachedPromptTokens }),
+          ...(result.usage.uncachedPromptTokens === undefined ? {} : { uncachedPromptTokens: result.usage.uncachedPromptTokens }),
+          ...(result.usage.cacheCreationPromptTokens === undefined ? {} : { cacheCreationPromptTokens: result.usage.cacheCreationPromptTokens }),
+        }),
+      },
       model,
       ...(compressedThisRequest ? { compressed: true } : {}),
     });

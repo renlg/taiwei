@@ -18,6 +18,9 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       fallbackModel: request.fallbackModel,
       retry: request.retry,
       onAttempt: request.onAttempt,
+      provider: request.provider,
+      promptCaching: request.promptCaching,
+      responseFormat: request.responseFormat,
     };
     return openAICompatibleStream(legacy);
   }

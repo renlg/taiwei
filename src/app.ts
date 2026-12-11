@@ -205,7 +205,11 @@ export class TaiweiApp {
     });
     try {
       const now = Date.now();
-      await upsertSession({ id: request.childSessionId, title: request.task.slice(0, 80), source: 'delegate', model: request.profile.model ?? config.model, createdAt: now, updatedAt: now, parentSessionId: request.parentSessionId, agentId: request.profile.id, ownerIdentity: request.identity });
+      // owner_identity marks a restricted (guest) owner. Admin runs must stay NULL so that
+      // admin-wide search keeps matching them, and so a guest whose display name happens to
+      // be "admin" cannot match admin-written history rows.
+      const ownerIdentity = request.role === 'guest' ? request.identity : undefined;
+      await upsertSession({ id: request.childSessionId, title: request.task.slice(0, 80), source: 'delegate', model: request.profile.model ?? config.model, createdAt: now, updatedAt: now, parentSessionId: request.parentSessionId, agentId: request.profile.id, ownerIdentity });
       await appendMessage({ sessionId: request.childSessionId, role: 'user', content: request.task, timestamp: now });
       await appendMessage({ sessionId: request.childSessionId, role: 'assistant', content: output, timestamp: now + 0.001 });
     } catch { /* History is optional. */ }

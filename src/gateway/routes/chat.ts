@@ -336,6 +336,12 @@ export async function handleChatRoute(ctx: RouteContext): Promise<boolean> {
           cumulativePromptTokens: (prev?.cumulativePromptTokens ?? 0) + (event.usage.promptTokens || 0),
           cumulativeCompletionTokens: (prev?.cumulativeCompletionTokens ?? 0) + (event.usage.completionTokens || 0),
           cumulativeTotalTokens: (prev?.cumulativeTotalTokens ?? 0) + (event.usage.totalTokens || 0),
+          ...(event.usage.cachedPromptTokens === undefined ? {} : { cachedPromptTokens: event.usage.cachedPromptTokens }),
+          ...(event.usage.cachedPromptTokens === undefined && prev?.cumulativeCachedPromptTokens === undefined ? {} : {
+            cumulativeCachedPromptTokens: (prev?.cumulativeCachedPromptTokens ?? 0) + (event.usage.cachedPromptTokens ?? 0),
+          }),
+          ...(event.usage.uncachedPromptTokens === undefined ? {} : { uncachedPromptTokens: event.usage.uncachedPromptTokens }),
+          ...(event.usage.cacheCreationPromptTokens === undefined ? {} : { cacheCreationPromptTokens: event.usage.cacheCreationPromptTokens }),
         };
         pendingTurn.usage = session.usage;
         sendSse(response, 'usage', session.usage);

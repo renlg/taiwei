@@ -4,8 +4,8 @@ import type { ChatMessage, ChatResult, ContentBlock, TokenUsage, ToolCall } from
 import { parseRetryAfter, ProviderHttpError } from '../retry.js';
 import type { ProviderAdapter, ProviderRequest } from './types.js';
 
-interface AnthropicBlock { type: string; text?: string; id?: string; name?: string; input?: Record<string, unknown>; source?: { type: string; media_type?: string; data?: string; }; }
-interface AnthropicPayload { content?: AnthropicBlock[]; stop_reason?: string; usage?: { input_tokens?: number; output_tokens?: number }; model?: string; }
+interface AnthropicBlock { type: string; text?: string; id?: string; name?: string; input?: Record<string, unknown>; source?: { type: string; media_type?: string; data?: string; }; cache_control?: { type: 'ephemeral' }; }
+interface AnthropicPayload { content?: AnthropicBlock[]; stop_reason?: string; usage?: { input_tokens?: number; output_tokens?: number; cache_creation_input_tokens?: number; cache_read_input_tokens?: number }; model?: string; }
 
 const IMAGE_MIME_TYPES: Record<string, string> = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
@@ -39,7 +39,7 @@ async function convertContentBlocks(blocks: ContentBlock[]): Promise<AnthropicBl
   return result;
 }
 
-export function toAnthropicMessages(messages: ChatMessage[]): Promise<{ system?: string; messages: Array<{ role: 'user' | 'assistant'; content: string | AnthropicBlock[] }> }> {
+export function toAnthropicMessages(messages: ChatMessage[], promptCaching = false): Promise<{ system?: string | AnthropicBlock[]; messages: Array<{ role: 'user' | 'assistant'; content: string | AnthropicBlock[] }> }> {
   return (async () => {
     const system = messages.filter((message) => message.role === 'system').map((message) => typeof message.content === 'string' ? message.content : '').join('\n\n');
     const mapped: Array<{ role: 'user' | 'assistant'; content: string | AnthropicBlock[] }> = [];
@@ -64,7 +64,14 @@ export function toAnthropicMessages(messages: ChatMessage[]): Promise<{ system?:
         mapped.push({ role: 'user', content: await convertContentBlocks(message.content) });
       } else mapped.push({ role: message.role, content: (typeof message.content === 'string' ? message.content : '') ?? '' });
     }
-    return { ...(system ? { system } : {}), messages: mapped };
+    if (!system) return { messages: mapped };
+    if (!promptCaching) return { system, messages: mapped };
+    const volatileStart = system.indexOf('\n\nCurrent date and time:');
+    const stable = volatileStart >= 0 ? system.slice(0, volatileStart) : system;
+    const volatile = volatileStart >= 0 ? system.slice(volatileStart + 2) : '';
+    const blocks: AnthropicBlock[] = [{ type: 'text', text: stable, cache_control: { type: 'ephemeral' } }];
+    if (volatile) blocks.push({ type: 'text', text: volatile });
+    return { system: blocks, messages: mapped };
   })();
 }
 
@@ -82,18 +89,28 @@ export function fromAnthropicResponse(payload: AnthropicPayload, onText?: (text:
     if (call.function.name) onToolStart?.({ index, name: call.function.name });
   });
   const input = payload.usage?.input_tokens ?? 0; const output = payload.usage?.output_tokens ?? 0;
-  const usage: TokenUsage | undefined = payload.usage ? { promptTokens: input, completionTokens: output, totalTokens: input + output } : undefined;
+  const usage: TokenUsage | undefined = payload.usage ? {
+    promptTokens: input, completionTokens: output, totalTokens: input + output,
+    ...(payload.usage.cache_read_input_tokens === undefined ? {} : { cachedPromptTokens: payload.usage.cache_read_input_tokens }),
+    ...(payload.usage.cache_creation_input_tokens === undefined ? {} : { cacheCreationPromptTokens: payload.usage.cache_creation_input_tokens }),
+    ...((payload.usage.cache_read_input_tokens === undefined && payload.usage.cache_creation_input_tokens === undefined) ? {} : { uncachedPromptTokens: input }),
+  } : undefined;
   return { content: text, toolCalls, usage, model: payload.model };
 }
 
 export class AnthropicAdapter implements ProviderAdapter {
   readonly type = 'anthropic' as const;
   async stream(request: ProviderRequest): Promise<ChatResult> {
-    const mapped = await toAnthropicMessages(request.messages);
+    // Anthropic has no native response_format/json_schema equivalent. Failing explicitly
+    // is safer than silently returning unconstrained JSON or changing tool-call semantics.
+    if (request.responseFormat) throw new Error(`Structured outputs not supported by provider "${request.provider.name}" (anthropic)`);
+    const mapped = await toAnthropicMessages(request.messages, request.promptCaching);
+    const tools = request.tools.map((tool) => ({ name: tool.function.name, description: tool.function.description, input_schema: tool.function.parameters })) as Array<Record<string, unknown>>;
+    if (request.promptCaching && tools.length) tools[tools.length - 1] = { ...tools.at(-1), cache_control: { type: 'ephemeral' } };
     const response = await fetch(`${request.provider.baseUrl.replace(/\/$/, '')}/messages`, {
       method: 'POST', signal: request.signal ? AbortSignal.any([request.signal, AbortSignal.timeout(request.timeoutMs ?? 120_000)]) : AbortSignal.timeout(request.timeoutMs ?? 120_000),
       headers: { 'content-type': 'application/json', 'anthropic-version': '2023-06-01', ...(request.provider.apiKey ? { 'x-api-key': request.provider.apiKey } : {}) },
-      body: JSON.stringify({ model: request.model, max_tokens: 4096, ...mapped, tools: request.tools.map((tool) => ({ name: tool.function.name, description: tool.function.description, input_schema: tool.function.parameters })) }),
+      body: JSON.stringify({ model: request.model, max_tokens: 4096, ...mapped, tools }),
     });
     if (!response.ok) {
       const body = await response.text();

@@ -15,6 +15,17 @@ export interface ProviderConfig {
   models?: ModelDef[];
   /** 模型能力类型：text（默认，文本）/ image（图片生成）/ video（视频生成）。模型选择器只展示 text。 */
   modality?: 'text' | 'image' | 'video';
+  /** Explicit provider-specific fields to add to OpenAI-compatible request bodies. */
+  extraRequestFields?: Record<string, unknown>;
+  /** Enable provider-native prompt caching markers where supported. */
+  promptCaching?: boolean;
+}
+
+export interface StructuredResponseFormat {
+  type: 'json_schema';
+  name: string;
+  schema: Record<string, unknown>;
+  strict?: boolean;
 }
 
 export interface ProviderRequest {
@@ -29,6 +40,8 @@ export interface ProviderRequest {
   fallbackModel?: string;
   retry?: Omit<RetryOptions, 'onRetry'>;
   onAttempt?: (event: { model: string; attempt: number; delayMs?: number; outcome: 'start' | 'retry' | 'success' | 'fallback' }) => void;
+  promptCaching?: boolean;
+  responseFormat?: StructuredResponseFormat;
 }
 
 export interface ProviderAdapter {

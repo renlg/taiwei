@@ -39,6 +39,10 @@ export interface SessionUsage {
   cumulativePromptTokens?: number;
   cumulativeCompletionTokens?: number;
   cumulativeTotalTokens?: number;
+  cachedPromptTokens?: number;
+  uncachedPromptTokens?: number;
+  cacheCreationPromptTokens?: number;
+  cumulativeCachedPromptTokens?: number;
 }
 
 export interface SessionIdentity {

@@ -80,6 +80,12 @@ export function managedProvider(value: unknown, existing?: ProviderConfig): Prov
   if (modality !== undefined && !['text', 'image', 'video'].includes(modality)) {
     throw new Error('modality must be text, image, or video');
   }
+  const extraRequestFields = candidate.extraRequestFields ?? existing?.extraRequestFields;
+  if (extraRequestFields !== undefined && (!extraRequestFields || typeof extraRequestFields !== 'object' || Array.isArray(extraRequestFields))) {
+    throw new Error('extraRequestFields must be an object');
+  }
+  const promptCaching = candidate.promptCaching ?? existing?.promptCaching;
+  if (promptCaching !== undefined && typeof promptCaching !== 'boolean') throw new Error('promptCaching must be a boolean');
   return {
     id,
     name: requiredString(candidate.name, 'name'),
@@ -89,6 +95,8 @@ export function managedProvider(value: unknown, existing?: ProviderConfig): Prov
     defaultModel,
     models,
     ...(modality ? { modality } : {}),
+    ...(extraRequestFields ? { extraRequestFields } : {}),
+    ...(promptCaching === undefined ? {} : { promptCaching }),
   };
 }
 

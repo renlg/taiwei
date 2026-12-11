@@ -23,8 +23,7 @@ export class AgentContext {
   constructor(readonly memory: MemoryStore, private readonly skillLoader: SkillLoader, readonly extendedMemory = true, public profile?: AgentProfile) {}
 
   async systemPrompt(workspace?: string, customPrompt = ''): Promise<string> {
-    const sections = [BASE_PERSONA, CLARIFICATION_GUIDANCE, `Current date and time: ${new Date().toString()}`];
-    if (workspace) sections.push(`Current workspace (default working directory for tools): ${workspace}`);
+    const sections = [BASE_PERSONA, CLARIFICATION_GUIDANCE];
     if (customPrompt.trim()) sections.push(`Custom instructions (from settings):\n${customPrompt.trim()}`);
     if (this.profile) sections.push(`Agent profile (${this.profile.id}, ${this.profile.mode} mode):\n${this.profile.prompt}`);
     const available = new Map([...this.availableSkills.entries()].filter(([, skill]) => !this.skillLoader.isDisabled(skill)));
@@ -37,6 +36,9 @@ export class AgentContext {
     if (activeSkills) sections.push(activeSkills);
     const memory = (await this.memory.tail()).trim();
     if (memory) sections.push(`Persistent memory (may be outdated; use as background only):\n${memory}`);
+    // Keep volatile context at the tail so provider prefix caches can reuse everything above it.
+    sections.push(`Current date and time: ${new Date().toISOString().slice(0, 13)}:00 UTC`);
+    if (workspace) sections.push(`Current workspace (default working directory for tools): ${workspace}`);
     if (this.retrievedContext) sections.push(this.retrievedContext);
     return sections.join('\n\n');
   }

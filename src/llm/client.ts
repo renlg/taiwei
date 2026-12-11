@@ -1,6 +1,6 @@
 import type { OpenAIToolSchema } from './tools.js';
 import { parseRetryAfter, ProviderHttpError, retryableProviderError, withProviderRetry, type RetryOptions } from './retry.js';
-import type { ProviderConfig } from './providers/types.js';
+import type { ProviderConfig, StructuredResponseFormat } from './providers/types.js';
 
 export interface ToolCall {
   id: string;
@@ -33,6 +33,9 @@ export interface TokenUsage {
   promptTokens: number;
   completionTokens: number;
   totalTokens: number;
+  cachedPromptTokens?: number;
+  uncachedPromptTokens?: number;
+  cacheCreationPromptTokens?: number;
 }
 
 export interface ChatResult { content: string; toolCalls: ToolCall[]; usage?: TokenUsage; model?: string; attempts?: number; }
@@ -92,23 +95,37 @@ export interface ChatRequest {
   retry?: Omit<RetryOptions, 'onRetry'>;
   onAttempt?: (event: { model: string; attempt: number; delayMs?: number; outcome: 'start' | 'retry' | 'success' | 'fallback' }) => void;
   provider?: ProviderConfig;
+  promptCaching?: boolean;
+  responseFormat?: StructuredResponseFormat;
 }
 
 interface ProviderUsage {
   prompt_tokens?: number;
   completion_tokens?: number;
   total_tokens?: number;
+  cached_tokens?: number;
+  prompt_tokens_details?: { cached_tokens?: number };
+  cache_read_input_tokens?: number;
+  cache_creation_input_tokens?: number;
 }
 
-function normalizeUsage(usage?: ProviderUsage): TokenUsage | undefined {
+export function normalizeUsage(usage?: ProviderUsage): TokenUsage | undefined {
   if (!usage) return undefined;
   const promptTokens = Number.isFinite(usage.prompt_tokens) ? Math.max(0, usage.prompt_tokens ?? 0) : 0;
   const completionTokens = Number.isFinite(usage.completion_tokens) ? Math.max(0, usage.completion_tokens ?? 0) : 0;
   const totalTokens = Number.isFinite(usage.total_tokens) ? Math.max(0, usage.total_tokens ?? 0) : promptTokens + completionTokens;
-  return { promptTokens, completionTokens, totalTokens };
+  const reportedCached = usage.prompt_tokens_details?.cached_tokens ?? usage.cached_tokens ?? usage.cache_read_input_tokens;
+  const cachedPromptTokens = Number.isFinite(reportedCached) ? Math.max(0, reportedCached ?? 0) : undefined;
+  const reportedCreation = usage.cache_creation_input_tokens;
+  const cacheCreationPromptTokens = Number.isFinite(reportedCreation) ? Math.max(0, reportedCreation ?? 0) : undefined;
+  return {
+    promptTokens, completionTokens, totalTokens,
+    ...(cachedPromptTokens === undefined ? {} : { cachedPromptTokens, uncachedPromptTokens: Math.max(0, promptTokens - cachedPromptTokens) }),
+    ...(cacheCreationPromptTokens === undefined ? {} : { cacheCreationPromptTokens }),
+  };
 }
 
-function friendlyProviderError(status: number, body: string, retryAfter?: string | null): Error {
+function friendlyProviderError(status: number, body: string, retryAfter?: string | null): ProviderHttpError {
   const detail = (() => { try { return JSON.parse(body).error?.message as string; } catch { return body.slice(0, 500); } })();
   const message = status === 429 ? `Provider rate limit reached (429): ${detail}`
     : status >= 500 ? `Provider is temporarily unavailable (${status}): ${detail}`
@@ -123,15 +140,31 @@ async function streamChatOnce(request: ChatRequest, model: string): Promise<Chat
     method: 'POST', signal,
     headers: { 'content-type': 'application/json', ...(request.apiKey ? { authorization: `Bearer ${request.apiKey}` } : {}) },
     body: JSON.stringify({
+      ...(request.provider?.extraRequestFields ?? {}),
       model,
       messages: request.messages,
       tools: request.tools,
       ...(request.maxTokens === undefined ? {} : { max_tokens: request.maxTokens }),
       stream: true,
       stream_options: { include_usage: true },
+      ...(request.responseFormat ? { response_format: {
+        type: 'json_schema',
+        json_schema: {
+          name: request.responseFormat.name,
+          schema: request.responseFormat.schema,
+          ...(request.responseFormat.strict === undefined ? {} : { strict: request.responseFormat.strict }),
+        },
+      } } : {}),
     }),
   });
-  if (!response.ok) throw friendlyProviderError(response.status, await response.text(), response.headers.get('retry-after'));
+  if (!response.ok) {
+    const error = friendlyProviderError(response.status, await response.text(), response.headers.get('retry-after'));
+    if (request.responseFormat) {
+      const providerName = request.provider?.name ?? request.provider?.id ?? request.baseUrl;
+      throw new ProviderHttpError(response.status, `Structured outputs request rejected by provider "${providerName}": ${error.message}`, error.retryAfterMs);
+    }
+    throw error;
+  }
   if (response.headers.get('content-type')?.includes('application/json')) {
     const payload = await response.json() as {
       choices?: Array<{ message?: { content?: string | null; tool_calls?: ToolCall[] } }>;
@@ -235,5 +268,6 @@ export async function streamChat(request: ChatRequest): Promise<ChatResult> {
     provider: request.provider, model: request.model, messages: request.messages, tools: request.tools,
     signal: request.signal, timeoutMs: request.timeoutMs, onText: request.onText, onToolStart: request.onToolStart,
     fallbackModel: request.fallbackModel, retry: request.retry, onAttempt: request.onAttempt,
+    promptCaching: request.promptCaching, responseFormat: request.responseFormat,
   });
 }
