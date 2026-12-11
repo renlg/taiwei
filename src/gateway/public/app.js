@@ -24,6 +24,8 @@ const elements = {
   usernameLabels: document.querySelectorAll('[data-username]'),
   sessionList: $('#session-list'),
   sessionCount: $('#session-count'),
+  sessionSearchInput: $('#session-search-input'),
+  sessionSearchClear: $('#session-search-clear'),
   folderAdd: $('#folder-add'),
   title: $('#session-title'),
   status: $('#status-pill'),
@@ -265,6 +267,8 @@ const state = {
   savedMemory: '',
   memoryFeedbackTimer: 0,
   sessionShare: null,
+  sessionSearchTimer: 0,
+  sessionSearchRequest: 0,
 };
 
 const WORKSPACE_OPEN_STORAGE_KEY = 'taiwei-settings-workspace-open';
@@ -2759,6 +2763,76 @@ function nextRenderBatch(messages, start) {
   return messages.slice(start, end);
 }
 
+function renderSessionSearchStatus(text) {
+  elements.sessionList.replaceChildren();
+  const status = document.createElement('div');
+  status.className = 'search-status';
+  status.textContent = text;
+  elements.sessionList.append(status);
+}
+
+function clearSessionSearch() {
+  clearTimeout(state.sessionSearchTimer);
+  state.sessionSearchRequest += 1;
+  elements.sessionSearchInput.value = '';
+  elements.sessionSearchClear.disabled = true;
+  renderSessionList();
+}
+
+function renderSessionSearchResults(results) {
+  elements.sessionList.replaceChildren();
+  const groups = [
+    ['会话标题', results.sessions, (item) => item.id, null],
+    ['消息内容', results.messages, (item) => item.sessionId, (item) => item.snippet],
+  ];
+  let hitCount = 0;
+  for (const [label, items, sessionId, secondary] of groups) {
+    if (!Array.isArray(items) || !items.length) continue;
+    hitCount += items.length;
+    const heading = document.createElement('div');
+    heading.className = 'search-group-label';
+    heading.textContent = label;
+    elements.sessionList.append(heading);
+    for (const item of items) {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'search-result';
+      const title = document.createElement('span');
+      title.className = 'search-result-title';
+      title.textContent = item.title || '未命名会话';
+      row.append(title);
+      const detail = secondary?.(item);
+      if (detail) {
+        const snippet = document.createElement('span');
+        snippet.className = 'search-result-snippet';
+        snippet.textContent = detail;
+        row.append(snippet);
+      }
+      row.addEventListener('click', async () => {
+        const id = sessionId(item);
+        clearSessionSearch();
+        if (state.current?.id !== id) {
+          cancelCurrentStream();
+          await loadSession(id);
+        }
+      });
+      elements.sessionList.append(row);
+    }
+  }
+  if (!hitCount) renderSessionSearchStatus('未找到匹配结果');
+}
+
+async function searchSessions(query) {
+  const requestId = ++state.sessionSearchRequest;
+  renderSessionSearchStatus('搜索中…');
+  try {
+    const results = await requestJson(`/api/search?q=${encodeURIComponent(query)}&limit=20`);
+    if (requestId === state.sessionSearchRequest && elements.sessionSearchInput.value.trim() === query) renderSessionSearchResults(results);
+  } catch {
+    if (requestId === state.sessionSearchRequest) renderSessionSearchStatus('搜索失败');
+  }
+}
+
 function renderConversation(session) {
   elements.messages.replaceChildren();
   elements.title.textContent = session?.title || '新会话';
@@ -4094,6 +4168,25 @@ document.addEventListener('keydown', (event) => {
 });
 
 elements.folderAdd.addEventListener('click', createFolder);
+elements.sessionSearchInput.addEventListener('input', () => {
+  clearTimeout(state.sessionSearchTimer);
+  const query = elements.sessionSearchInput.value.trim();
+  elements.sessionSearchClear.disabled = !query;
+  if (!query) {
+    state.sessionSearchRequest += 1;
+    renderSessionList();
+    return;
+  }
+  renderSessionSearchStatus('搜索中…');
+  state.sessionSearchTimer = setTimeout(() => { void searchSessions(query); }, 225);
+});
+elements.sessionSearchInput.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') clearSessionSearch();
+});
+elements.sessionSearchClear.addEventListener('click', () => {
+  clearSessionSearch();
+  elements.sessionSearchInput.focus();
+});
 elements.loginTabs.forEach((tab) => tab.addEventListener('click', () => {
   state.loginRole = tab.dataset.loginRole;
   elements.loginTabs.forEach((item) => item.classList.toggle('active', item === tab));

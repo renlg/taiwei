@@ -21,6 +21,7 @@ import { handleMcpRoutes } from './routes/mcp.js';
 import { handleSkillRoutes } from './routes/skills.js';
 import { handleToolRoutes } from './routes/tools.js';
 import { handleKnowledgeRoutes } from './routes/knowledge.js';
+import { handleSearchRoutes } from './routes/search.js';
 import { handleModelRoutes } from './routes/models.js';
 import { handleCronRoutes } from './routes/cron.js';
 import { handleSessionRoutes } from './routes/sessions.js';
@@ -81,6 +82,7 @@ export function createGatewayServer(options: GatewayServerOptions): Server {
       if (await handleSkillRoutes(routeContext)) return;
       if (await handleToolRoutes(routeContext)) return;
       if (await handleKnowledgeRoutes(routeContext)) return;
+      if (await handleSearchRoutes(routeContext)) return;
       if (await handleConfirm(routeContext)) return;
       if (await handleModelRoutes(routeContext)) return;
       if (await handleCronRoutes(routeContext)) return;

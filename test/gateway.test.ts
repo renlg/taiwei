@@ -26,8 +26,80 @@ import type { TaiweiApp } from '../src/app.js';
 import { createMemoryTools, writeExtendedMemory } from '../src/tools/impl/memory.js';
 import { installGatewayTestAdminAuth, invalidGatewayAuthHeader } from './gateway-test-auth.js';
 import { ProviderHttpError } from '../src/llm/retry.js';
+import { appendMessage, closeHistoryDatabases, upsertSession } from '../src/history/db.js';
 
 installGatewayTestAdminAuth();
+
+test('gateway search exposes scoped session titles and indexed admin messages', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'taiwei-gateway-search-test-'));
+  const previousHome = process.env.TAIWEI_HOME;
+  process.env.TAIWEI_HOME = directory;
+  const authSessions = new AuthSessionStore(join(directory, 'gateway-sessions.json'));
+  const adminToken = await authSessions.create('admin', 'admin');
+  const guestToken = await authSessions.create('search-guest', 'guest');
+  const otherGuestToken = await authSessions.create('other-search-guest', 'guest');
+  const sessions = new SessionStore(join(directory, 'sessions'));
+  const adminSession = await sessions.create();
+  adminSession.title = 'Project Lighthouse';
+  adminSession.messages.push({ role: 'user', content: 'indexed lighthouse message', timestamp: new Date().toISOString() });
+  await sessions.save(adminSession);
+  for (let index = 0; index < 55; index += 1) {
+    const session = await sessions.create();
+    session.title = `Cap Match ${index}`;
+    await sessions.save(session);
+  }
+  const guestSessions = SessionStore.forGuest(guestIdForUsername('search-guest'));
+  const guestSession = await guestSessions.create();
+  guestSession.title = 'Guest Private Lighthouse';
+  await guestSessions.save(guestSession);
+  const otherSessions = SessionStore.forGuest(guestIdForUsername('other-search-guest'));
+  const otherSession = await otherSessions.create();
+  otherSession.title = 'Other Private Lighthouse';
+  await otherSessions.save(otherSession);
+  await upsertSession({ id: adminSession.id, title: adminSession.title, source: 'gateway', ownerIdentity: 'admin' });
+  await appendMessage({ sessionId: adminSession.id, role: 'user', content: 'indexed lighthouse message', timestamp: Date.now() });
+
+  const config = structuredClone(DEFAULT_CONFIG);
+  config.auth = { enabled: true, username: 'admin', password: 'secret' };
+  const server = createGatewayServer({
+    chat: new MockChat(), sessions, authSessions, auth: config.auth,
+    configState: { load: async () => structuredClone(config), save: async () => {} }, log: () => {},
+  });
+  const port = await listenGateway(server, '127.0.0.1', 0);
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const adminHeaders = { authorization: `Bearer ${adminToken}` };
+  const guestHeaders = { authorization: `Bearer ${guestToken}` };
+  try {
+    for (const suffix of ['', '?q=%20%20']) {
+      const response = await fetch(`${baseUrl}/api/search${suffix}`, { headers: adminHeaders });
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { sessions: [], messages: [] });
+    }
+    const admin = await (await fetch(`${baseUrl}/api/search?q=lighthouse`, { headers: adminHeaders })).json() as {
+      sessions: Array<{ id: string }>; messages: Array<{ sessionId: string; snippet: string }>;
+    };
+    assert.deepEqual(admin.sessions.map(({ id }) => id), [adminSession.id]);
+    assert.equal(admin.messages[0]?.sessionId, adminSession.id);
+    assert.match(admin.messages[0]?.snippet ?? '', /lighthouse/i);
+
+    const guest = await (await fetch(`${baseUrl}/api/search?q=lighthouse`, { headers: guestHeaders })).json() as {
+      sessions: Array<{ id: string }>; messages: unknown[];
+    };
+    assert.deepEqual(guest.sessions.map(({ id }) => id), [guestSession.id]);
+    assert.deepEqual(guest.messages, []);
+
+    const capped = await (await fetch(`${baseUrl}/api/search?q=cap&limit=999`, { headers: adminHeaders })).json() as { sessions: unknown[] };
+    assert.equal(capped.sessions.length, 50);
+    const garbage = await (await fetch(`${baseUrl}/api/search?q=cap&limit=garbage`, { headers: adminHeaders })).json() as { sessions: unknown[] };
+    assert.equal(garbage.sessions.length, 5);
+    assert.equal((await fetch(`${baseUrl}/api/search?q=lighthouse`, { headers: invalidGatewayAuthHeader })).status, 401);
+  } finally {
+    await closeGateway(server);
+    await closeHistoryDatabases();
+    if (previousHome === undefined) delete process.env.TAIWEI_HOME; else process.env.TAIWEI_HOME = previousHome;
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 test('gateway assistant media filter only removes matching generator output', async () => {
   const frontendSource = await readFile(join(import.meta.dirname, '..', 'src', 'gateway', 'public', 'app.js'), 'utf8');
@@ -302,7 +374,7 @@ test('gateway serves health, static UI, and streamed SSE events', async () => {
     assert.equal(page.headers.get('cache-control'), 'no-cache');
     const pageBody = await page.text();
     assert.match(pageBody, /taiwei test/);
-    assert.match(pageBody, /logo\.png\?v=85/);
+    assert.match(pageBody, /logo\.png\?v=86/);
     assert.doesNotMatch(pageBody, /\{\{ASSET_VERSION\}\}/);
 
     const stylesheet = await fetch(`${baseUrl}/style.css`);

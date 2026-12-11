@@ -72,6 +72,7 @@ export function guestRouteAllowed(method: string, pathname: string): boolean {
   if (method === 'POST' && pathname === '/api/confirm') return true;
   if (method === 'POST' && pathname === '/api/upload') return true;
   if (method === 'POST' && pathname === '/api/stop') return true;
+  if (method === 'GET' && pathname === '/api/search') return true;
   if ((method === 'GET' || method === 'POST') && pathname === '/api/sessions') return true;
   if ((method === 'GET' || method === 'POST') && pathname === '/api/folders') return true;
   if ((method === 'PATCH' || method === 'DELETE') && /^\/api\/folders\/[^/]+$/.test(pathname)) return true;
