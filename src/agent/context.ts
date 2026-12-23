@@ -19,6 +19,7 @@ export class AgentContext {
   private readonly availableUserSkills = new Map<string, Skill>();
   private readonly activeUserSkills = new Map<string, Skill>();
   private retrievedContext = '';
+  private runtimeBriefing = '';
 
   constructor(readonly memory: MemoryStore, private readonly skillLoader: SkillLoader, readonly extendedMemory = true, public profile?: AgentProfile) {}
 
@@ -36,6 +37,9 @@ export class AgentContext {
     if (activeSkills) sections.push(activeSkills);
     const memory = (await this.memory.tail()).trim();
     if (memory) sections.push(`Persistent memory (may be outdated; use as background only):\n${memory}`);
+    // Runtime environment briefing is stable for the turn, so keep it above the volatile tail
+    // to preserve provider prefix caching.
+    if (this.runtimeBriefing) sections.push(this.runtimeBriefing);
     // Keep volatile context at the tail so provider prefix caches can reuse everything above it.
     sections.push(`Current date and time: ${new Date().toISOString().slice(0, 13)}:00 UTC`);
     if (workspace) sections.push(`Current workspace (default working directory for tools): ${workspace}`);
@@ -79,5 +83,6 @@ export class AgentContext {
   listActiveUserSkills(): Skill[] { return [...this.activeUserSkills.values()]; }
   setMessages(messages: ChatMessage[]): void { this.messages.splice(0, this.messages.length, ...messages); }
   setRetrievedContext(context: string): void { this.retrievedContext = context; }
+  setRuntimeBriefing(briefing: string): void { this.runtimeBriefing = briefing; }
   clear(): void { this.messages.length = 0; this.retrievedContext = ''; }
 }

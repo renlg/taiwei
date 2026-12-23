@@ -20,6 +20,7 @@ import { parseSkill } from '../skills/loader.js';
 import { UserSkillStore } from '../skills/user-store.js';
 import { DiagnosticFeedbackSession, formatDiagnostic } from '../lsp/diagnostics.js';
 import { ClarificationStreamGate, parseClarification, type ClarificationQuestion } from './clarification.js';
+import { buildRuntimeBriefing } from './environment.js';
 
 export interface RunTurnOptions {
   signal?: AbortSignal;
@@ -259,6 +260,23 @@ export async function runAgentTurn(
       id: 'default', name: 'Default', type: 'openai-compatible', baseUrl: config.baseUrl, apiKey: config.apiKey, defaultModel: config.model,
       models: [{ id: model, provider: 'default', displayName: model, capabilities: { tools: true, vision: false, reasoning: false, streaming: true, contextWindow: resolveContextWindow(config, model) } }],
     }], selection);
+    // Tell the model what it is allowed to do this turn, computed from the live policy
+    // engine so the briefing cannot drift from what dispatch will enforce.
+    const briefedTools = registry.list({ profile: options.agentProfile })
+      .filter((tool) => options.role !== 'guest' || !GUEST_HIDDEN_TOOLS.has(tool.name));
+    context.setRuntimeBriefing(buildRuntimeBriefing({
+      role: options.role ?? 'admin',
+      agentMode: options.agentProfile?.mode ?? 'build',
+      agentId: options.agentProfile?.id,
+      identity: options.identity,
+      osUsername: options.tenantIdentity?.osUsername,
+      workspaceRoot: options.workspaceRoot ?? options.cwd ?? process.cwd(),
+      toolNames: briefedTools.map((tool) => tool.name),
+      policy: options.policy ?? new PolicyEngine(config.policy),
+      config,
+      grantedModels: options.grantedModels,
+      sessionId,
+    }));
     let systemPrompt = limitTextTokens(await context.systemPrompt(options.workspaceRoot ?? options.cwd, config.customPrompt), config.budget.systemMax, config.tokenEstimateCharsPerToken);
     if (diagnostics) {
       try { await diagnostics.refresh(); }
