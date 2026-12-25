@@ -171,6 +171,18 @@ test('generate_video maps quality to size, lets size win, and conditionally send
   },
 ));
 
+test('generate_video sends aspect_ratio, defaulting to 16:9 landscape', async () => withMediaProvider(
+  (_url, method) => method === 'POST'
+    ? Response.json({ video_id: 'video_ar' })
+    : Response.json({ internal_status: 'completed', url: 'https://cdn.example/video/result.mp4' }),
+  async (requests) => {
+    await videoGenTool.execute({ prompt: '默认比例' }, { cwd: process.cwd() });
+    await videoGenTool.execute({ prompt: '竖版', aspect_ratio: '9:16' }, { cwd: process.cwd() });
+    const creates = requests.filter(({ method }) => method === 'POST');
+    assert.deepEqual(creates.map(({ body }) => body?.aspect_ratio), ['16:9', '9:16']);
+  },
+));
+
 test('generate_video creates an async task, polls it, and returns the completed mp4', async () => {
   let polls = 0;
   const originalSetTimeout = globalThis.setTimeout;
