@@ -173,7 +173,7 @@ function extraPayload(args: Record<string, unknown>, standardFields: ReadonlySet
 }
 
 const IMAGE_STANDARD_FIELDS = new Set(['prompt', 'model', 'n', 'size', 'quality', 'aspect_ratio', 'resolution', 'image']);
-const VIDEO_STANDARD_FIELDS = new Set(['prompt', 'model', 'duration', 'size', 'quality', 'image']);
+const VIDEO_STANDARD_FIELDS = new Set(['prompt', 'model', 'duration', 'size', 'quality', 'image', 'aspect_ratio']);
 
 function imageMarkdown(item: MediaItem | undefined, index?: number): string | null {
   const label = index === undefined ? '生成的图片' : `生成的图片 ${index}`;
@@ -373,6 +373,12 @@ export const videoGenTool: ToolSpec = {
       duration: { type: 'number', description: '视频时长（秒），会限制在 1 到 15 秒。', default: 10, minimum: 1, maximum: 15 },
       size: { type: 'string', description: '480p、720p、1080p、4k 或 WxH。', default: '720p' },
       quality: { type: 'string', enum: ['low', 'medium', 'high'], description: '视频质量别名：low→480p、medium→720p、high→1080p；同时提供 size 时以 size 为准。', default: 'medium' },
+      aspect_ratio: {
+        type: 'string',
+        enum: ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'],
+        description: '画面比例（横竖屏方向）。不传默认 16:9 横版；要竖版传 9:16。像素尺寸由 size 档位 + 本比例推导，不能直接指定像素。',
+        default: '16:9',
+      },
       image: { type: 'string', description: '参考图/首帧图片 URL（可选）；上游支持可能有限。' },
     },
     required: ['prompt'],
@@ -390,6 +396,7 @@ export const videoGenTool: ToolSpec = {
       const qualitySizes: Record<string, string> = { low: '480p', medium: '720p', high: '1080p' };
       const requestedSize = argumentString(args.size, '');
       const quality = argumentString(args.quality, 'medium');
+      const aspectRatio = argumentString(args.aspect_ratio, '16:9');
       const referenceImage = argumentString(args.image, '');
       const imageError = validateReferenceImage(referenceImage);
       if (imageError) return `视频生成失败: ${imageError}`;
@@ -399,6 +406,7 @@ export const videoGenTool: ToolSpec = {
         prompt,
         duration: clampDuration(args.duration === undefined ? 10 : args.duration),
         size: requestedSize || qualitySizes[quality] || '720p',
+        aspect_ratio: aspectRatio,
         ...(referenceImage ? { image: referenceImage } : {}),
       }, context);
       const task = body as VideoTaskResponse;
